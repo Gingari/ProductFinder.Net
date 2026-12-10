@@ -18,7 +18,7 @@ namespace ProductFinder.Services;
 
 public sealed class CatalogLoader : ICatalogLoader
 {
-    private const int CacheVersion = 1;
+    private const int CacheVersion = 2;
     private const string Table = "catalog";
     private const string ArticleColumn = "Артикул";
     private const string NameColumn = "Название товара";
@@ -120,13 +120,13 @@ public sealed class CatalogLoader : ICatalogLoader
                 var name = ReadText(reader, 1);
                 var manufacturer = data.HasManufacturer ? ReadText(reader, 2) : "";
                 var articleKey = CatalogText.Normalize(article).Replace(" ", "");
-                var tokens = CatalogText.Tokenize(CatalogText.Normalize($"{name} {manufacturer}"));
+                var tokens = CatalogText.BuildSearchTokens(article, name, manufacturer);
                 var rowId = data.Products.Count;
                 data.Products.Add(new CatalogProduct
                 {
                     Article = article, Name = name, ManufacturerRaw = manufacturer,
                     ArticleKey = articleKey, NormalizedName = CatalogText.Normalize(name),
-                    SearchTokens = tokens, Specs = CatalogText.ExtractSpecs(name)
+                    SearchTokens = tokens, Specs = CatalogText.ExtractSearchSpecs(name, article)
                 });
                 if (articleKey.Length > 0)
                 {

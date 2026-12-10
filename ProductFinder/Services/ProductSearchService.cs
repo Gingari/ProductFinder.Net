@@ -12,7 +12,8 @@ public sealed class ProductSearchService : IProductSearchService
     private static readonly (string Key, double Weight)[] SpecWeights =
     {
         ("product_type", .20), ("current_a", .24), ("poles", .22), ("ip", .18),
-        ("leakage_ma", .22), ("breaking_ka", .16), ("curve", .14), ("voltage_v", .10), ("mount", .12)
+        ("leakage_ma", .22), ("breaking_ka", .16), ("curve", .14), ("voltage_v", .10), ("mount", .12),
+        ("color", .20), ("keys", .22), ("seats", .18)
     };
 
     public int? LookupArticle(CatalogIndex index, string article, bool strict = false)
@@ -71,7 +72,7 @@ public sealed class ProductSearchService : IProductSearchService
         if (normalized.Length == 0 || limit <= 0) return Array.Empty<SearchResult>();
         var queryTokens = CatalogText.Tokenize(normalized);
         var codes = CatalogText.ExtractCodes(normalized);
-        var specs = CatalogText.ExtractSpecs(query);
+        var specs = CatalogText.ExtractSearchSpecs(query);
         var expanded = new HashSet<string>(queryTokens, StringComparer.Ordinal);
         var fuzzy = new Dictionary<string, string>(StringComparer.Ordinal);
         var unknown = codes.Concat(queryTokens.OrderByDescending(t => t.Length).ThenBy(t => t, StringComparer.Ordinal))
@@ -135,17 +136,23 @@ public sealed class ProductSearchService : IProductSearchService
     }
 
     private static int DocumentFrequency(CatalogIndex index, string term) => index.Postings.TryGetValue(term, out var ids) ? ids.Count : 0;
+    private static int ResultTier(SearchResult r) =>
+        !r.HasSpecConflict && !r.NeedsReview && r.Score >= .62 ? 0 : !r.HasSpecConflict && r.Score >= .34 ? 1 : 2;
     private static IEnumerable<SearchResult> OrderByManufacturer(IEnumerable<SearchResult> results) =>
-        results.OrderBy(r => CatalogText.ManufacturerRank(r.Product.Manufacturer)).ThenByDescending(r => r.Score);
+        results.OrderBy(ResultTier)
+            .ThenBy(r => ResultTier(r) == 0 ? CatalogText.ManufacturerRank(r.Product.Manufacturer) : 0)
+            .ThenByDescending(r => r.Score)
+            .ThenBy(r => CatalogText.ManufacturerRank(r.Product.Manufacturer));
     private static string? FuzzyToken(CatalogIndex index, string term, CancellationToken token)
     {
-        if (term.Length < 5) return null;
+        if (term.Length < 5 || term.Any(char.IsDigit) || term.Contains('-')) return null;
         var matcher = new SequenceMatcher("", term, token);
         string? best = null;
         var bestScore = .84;
         foreach (var candidate in index.Vocabulary)
         {
             token.ThrowIfCancellationRequested();
+            if (candidate.Any(char.IsDigit) || candidate.Contains('-')) continue;
             matcher.SetFirst(candidate);
             if (matcher.RealQuickRatio() < .84 || matcher.QuickRatio() < .84) continue;
             var score = matcher.Ratio();

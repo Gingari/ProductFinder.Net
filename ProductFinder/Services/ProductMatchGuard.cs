@@ -24,13 +24,19 @@ public static class ProductMatchGuard
     {
         var brands = BrandNames(p.Name);
         if (brands.Count == 0) brands = BrandNames(p.ManufacturerRaw);
-        return new(Key(p.Article), Models(p.Name), brands, Specs(p.Name));
+        var models = Models(p.Name, p.Article);
+        var alias = CatalogText.InferArticleAliases(p.Article);
+        if (alias.Length > 0)
+            foreach (var (family, codes) in Models(alias))
+                if (!models.ContainsKey(family)) models[family] = codes;
+        return new(Key(p.Article), models, brands, Specs(p.Name, p.Article));
     });
     public const double ConflictCeiling = .45;
     public const double BrandCeiling = .69;
     public const double UnverifiedModelCeiling = .79;
     private static readonly Dictionary<string, string> Families = new(StringComparer.OrdinalIgnoreCase)
     {
+        ["сса"] = "ssa", ["ssa"] = "ssa",
         ["дбо"] = "dbo", ["dbo"] = "dbo", ["дпо"] = "dpo", ["dpo"] = "dpo",
         ["дпб"] = "dpb", ["dpb"] = "dpb", ["дсп"] = "dsp", ["dsp"] = "dsp",
         ["лпо"] = "lpo", ["lpo"] = "lpo", ["лсп"] = "lsp", ["lsp"] = "lsp",
@@ -54,7 +60,7 @@ public static class ProductMatchGuard
         ["breaking_ka"] = "отключающая способность, кА", ["curve"] = "характеристика",
         ["product_type"] = "тип изделия", ["mount"] = "монтаж",
         ["power_w"] = "мощность, Вт", ["temperature_k"] = "цветовая температура, К",
-        ["length_mm"] = "размер, мм"
+        ["length_mm"] = "размер, мм", ["color"] = "цвет", ["keys"] = "число клавиш", ["seats"] = "число мест"
     };
     private static Regex Rx(string value) => CatalogText.GetRegex(value, RegexOptions.IgnoreCase);
     private static string Key(string text) => CatalogText.Normalize(text).Replace(" ", "").Replace("-", "");
@@ -66,22 +72,28 @@ public static class ProductMatchGuard
     {
         var result = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         var normalized = text.ToLowerInvariant().Replace('ё', 'е').Replace('–', '-').Replace('—', '-').Replace('‑', '-');
-        foreach (Match match in Rx(@"(?<![\p{L}\p{N}])(?<family>[a-zа-я]{2,8})[\s-]*(?<code>\d{3,6}[a-zа-я]{0,4}(?:[-./][a-zа-я0-9]{1,8})*)(?![\p{L}\p{N}])").Matches(normalized))
+        var patterns = new[]
         {
-            var family = match.Groups["family"].Value;
-            if (IgnoredPrefixes.Contains(family) || articleToIgnore.Length > 0 && Key(match.Value) == Key(articleToIgnore)) continue;
-            family = Families.GetValueOrDefault(family, family);
-            if (!result.TryGetValue(family, out var values)) result[family] = values = new(StringComparer.Ordinal);
-            values.Add(ModelCode(match.Groups["code"].Value));
-        }
+            @"(?<![\p{L}\p{N}])(?<family>[a-zа-я]{2,8})[\s-]*(?<code>\d{3,6}[a-zа-я]{0,4}(?:[-./][a-zа-я0-9]{1,8})*)(?![\p{L}\p{N}])",
+            @"(?<![\p{L}\p{N}])(?<family>[a-zа-я]{2,8})-?(?<code>\d{2}(?:-[a-zа-я0-9]{1,8})+)(?![\p{L}\p{N}])"
+        };
+        foreach (var pattern in patterns)
+            foreach (Match match in Rx(pattern).Matches(normalized))
+            {
+                var family = match.Groups["family"].Value;
+                if (IgnoredPrefixes.Contains(family) || articleToIgnore.Length > 0 && Key(match.Value) == Key(articleToIgnore)) continue;
+                family = Families.GetValueOrDefault(family, family);
+                if (!result.TryGetValue(family, out var values)) result[family] = values = new(StringComparer.Ordinal);
+                values.Add(ModelCode(match.Groups["code"].Value));
+            }
         return result;
     }
     private static HashSet<string> BrandNames(string text) => Brands.Where(b => Rx(@"(?<![\p{L}\p{N}])(?:" + b.Pattern + @")(?![\p{L}\p{N}])").IsMatch(text))
         .Select(b => b.Name).ToHashSet(StringComparer.Ordinal);
-    private static Dictionary<string, string[]> Specs(string text)
+    private static Dictionary<string, string[]> Specs(string text, string article = "")
     {
         text = Rx(@"(?<=\d),(?=\d)").Replace(text, ".");
-        var result = CatalogText.ExtractSpecs(text);
+        var result = CatalogText.ExtractSearchSpecs(text, article);
         var poles = Rx(@"(?<![\p{L}\d])([1-4])\s*[pрп](\s*\+\s*[nн])?(?![\p{L}\d])").Matches(text)
             .Select(m => m.Groups[1].Value + (m.Groups[2].Success ? "+n" : "")).Distinct().ToArray();
         if (poles.Length > 0) result["poles"] = poles;
@@ -120,6 +132,8 @@ public static class ProductMatchGuard
                     conflicts.Add($"Серия: нужна {family.ToUpperInvariant()}, в каталоге {string.Join("/", otherLighting).ToUpperInvariant()}.");
                 else review.Add($"Модель {family.ToUpperInvariant()} {string.Join("/", wanted)} не указана в названии выбранного товара — её соответствие не подтверждено.");
             }
+            else if (wanted.Any(w => w.Contains('-')))
+                review.Add($"Модель {family.ToUpperInvariant()} {string.Join("/", wanted)} не указана в названии выбранного товара — её соответствие не подтверждено.");
         }
         var wantedBrands = wantedFacts.Brands;
         var actualBrands = actualFacts.Brands;

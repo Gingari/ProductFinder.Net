@@ -19,5 +19,5 @@ public sealed record SearchResult(int RowId, CatalogProduct Product, double Scor
     public bool CanAutoSelect => Score >= .62 && !NeedsReview;
     public string MatchText => MatchQuality.Percent(Score);
     public string MatchLabel => HasSpecConflict ? "Есть противоречия" : NeedsReview ? "Нужно проверить" : MatchQuality.Label(DisplayConfidence);
-    public string MatchExplanation => Explanation.Length > 0 ? Explanation : "Оценка поиска: " + MatchText + ". Цвет не меняет подбор.";
+    public string MatchExplanation => Explanation.Length > 0 ? Explanation : "Оценка поиска: " + MatchText + ".";
 }
